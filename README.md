@@ -99,7 +99,7 @@ graph TD
 Foundation/hygiene work (in progress, see `PLAN.md`):
 *   [ ] **Requirements Cleanup**: Pin `backend/requirements.txt` versions from a known-working install.
 *   [ ] **Backend Restructure**: Split the single-file `backend/main.py` into `routes/`/`services`/`config` modules.
-*   [ ] **Minimal Test Coverage**: `pytest` for backend routes, `ruff` linting, and a frontend smoke-test setup.
+*   [ ] **Frontend Smoke Tests**: no test runner is configured for `frontend/` yet. Recommended: `vitest` + `@testing-library/react` with 1-2 smoke tests (e.g. `Sidebar` renders, route navigation works). Backend `pytest`/`ruff` coverage has landed (`backend/tests/`, `backend/pyproject.toml`).
 *   [ ] **Docs Pass**: Keep this README and `CLAUDE.md` in sync with the true current state of the repo.
 
 Larger features (planned for after the foundation work above lands):
