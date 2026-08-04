@@ -88,13 +88,25 @@ graph TD
 
 ---
 
-## 🔮 Future Roadmap
+## ✅ Recently Shipped
 
-*   [ ] **Multi-Document Retrieval**: Cross-reference multiple PDFs in a single session.
-*   [ ] **Source Citations**: Inline references to specific pages/chunks in the PDF.
-*   [ ] **Docker Deployment**: Full containerization for one-click deployment.
-*   [ ] **AI Memory Layer**: Persistent chat history and user-specific design workspaces.
-*   [ ] **Authentication**: JWT-based secure user sessions.
+*   [x] **Docker Deployment**: Full containerization (`docker-compose up --build`) — frontend (nginx) and backend (uvicorn) run as separate containers.
+*   [x] **Env-based Configuration**: `backend/.env.example` and `frontend/.env.example` document required environment variables; the frontend's API base URL is now configurable via `VITE_API_BASE_URL` instead of hardcoded, so the Dockerized frontend can actually reach the Dockerized backend.
+*   [x] **Git Hygiene**: Vector-store binary artifacts (`chroma_db/`, `faiss_index/`) removed from git tracking; root `.gitignore` added; dead `faiss_index` code path deleted.
+
+## 🔮 Planned Next
+
+Foundation/hygiene work (in progress, see `PLAN.md`):
+*   [ ] **Requirements Cleanup**: Pin `backend/requirements.txt` versions from a known-working install.
+*   [ ] **Backend Restructure**: Split the single-file `backend/main.py` into `routes/`/`services`/`config` modules.
+*   [ ] **Minimal Test Coverage**: `pytest` for backend routes, `ruff` linting, and a frontend smoke-test setup.
+*   [ ] **Docs Pass**: Keep this README and `CLAUDE.md` in sync with the true current state of the repo.
+
+Larger features (planned for after the foundation work above lands):
+*   [ ] **Multi-Document Retrieval & Source Citations**: Query across selected PDFs, with inline page/chunk references in responses.
+*   [ ] **Accounts & Persistent Chat History**: JWT-based auth, per-user document/session isolation, and chat history that survives reloads (currently the interview module is fully stateless).
+*   [ ] **Performance**: Singleton embedding/vectorstore initialization, streaming LLM responses, lightweight query caching.
+*   [ ] **Security Hardening**: Locked-down CORS, rate limiting, input validation on uploads.
 
 ---
 
@@ -107,7 +119,10 @@ graph TD
    ```
 
 2. **Set Environment Variables**
-   Create a `.env` in the `backend` folder with your `GROQ_API_KEY`.
+   ```bash
+   cp backend/.env.example backend/.env       # fill in GROQ_API_KEY
+   cp frontend/.env.example frontend/.env     # optional for local dev; defaults to http://127.0.0.1:8000
+   ```
 
 3. **Run Locally**
    ```bash
@@ -121,7 +136,7 @@ graph TD
    ```bash
    docker-compose up --build
    ```
-   *Access the app at `http://localhost:3000`*
+   *Access the app at `http://localhost:3000`*. The frontend container is built with `VITE_API_BASE_URL=http://localhost:8000` (browser-reachable) so it can call the backend container.
 
 ---
 **Built for the next generation of System Architects.**
