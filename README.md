@@ -127,7 +127,7 @@ Larger features (planned for after the foundation work above lands):
 3. **Run Locally**
    ```bash
    # Backend
-   uvicorn main:app --reload
+   uvicorn app.main:app --reload
    # Frontend
    npm run dev
    ```
