@@ -1,0 +1,24 @@
+PLAN.md
+project_defense_guide.md.resolved
+
+# Python
+__pycache__/
+**/__pycache__/
+*.pyc
+backend/venv/
+backend/.env
+.env
+
+# Vector store artifacts
+backend/chroma_db/
+backend/faiss_index/
+
+# Node
+node_modules/
+dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
