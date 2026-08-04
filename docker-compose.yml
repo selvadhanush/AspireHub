@@ -5,13 +5,18 @@ services:
     build: ./backend
     ports:
       - "8000:8000"
+    # Requires backend/.env to exist locally (copy from backend/.env.example) — the container
+    # will fail to start without it since env_file is not optional.
     env_file:
       - ./backend/.env
     volumes:
       - ./backend/chroma_db:/app/chroma_db
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000
     ports:
       - "3000:80"
     depends_on:
