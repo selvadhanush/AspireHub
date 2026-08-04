@@ -1,0 +1,8 @@
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+# Long lines are mostly LLM prompt string literals; wrapping them hurts
+# readability more than it helps, so line-length isn't enforced.
+ignore = ["E501"]
