@@ -93,14 +93,15 @@ graph TD
 *   [x] **Docker Deployment**: Full containerization (`docker-compose up --build`) — frontend (nginx) and backend (uvicorn) run as separate containers.
 *   [x] **Env-based Configuration**: `backend/.env.example` and `frontend/.env.example` document required environment variables; the frontend's API base URL is now configurable via `VITE_API_BASE_URL` instead of hardcoded, so the Dockerized frontend can actually reach the Dockerized backend.
 *   [x] **Git Hygiene**: Vector-store binary artifacts (`chroma_db/`, `faiss_index/`) removed from git tracking; root `.gitignore` added; dead `faiss_index` code path deleted.
+*   [x] **Requirements Cleanup**: `backend/requirements.txt` pinned to exact known-working versions.
+*   [x] **Backend Restructure**: `backend/main.py` split into `backend/app/` (`config`, `services/rag`, `services/llm`, `routers/learning`, `routers/copilot`, `main`); RAG/Groq logic previously duplicated across routes is now shared.
+*   [x] **Minimal Test Coverage**: `pytest` route tests (`backend/tests/`) with the Groq client mocked, plus `ruff` linting (`backend/pyproject.toml`) for the backend.
+*   [x] **Docs Pass**: README and `CLAUDE.md` brought in sync with the current repo state (this update).
 
 ## 🔮 Planned Next
 
-Foundation/hygiene work (in progress, see `PLAN.md`):
-*   [ ] **Requirements Cleanup**: Pin `backend/requirements.txt` versions from a known-working install.
-*   [ ] **Backend Restructure**: Split the single-file `backend/main.py` into `routes/`/`services`/`config` modules.
-*   [ ] **Frontend Smoke Tests**: no test runner is configured for `frontend/` yet. Recommended: `vitest` + `@testing-library/react` with 1-2 smoke tests (e.g. `Sidebar` renders, route navigation works). Backend `pytest`/`ruff` coverage has landed (`backend/tests/`, `backend/pyproject.toml`).
-*   [ ] **Docs Pass**: Keep this README and `CLAUDE.md` in sync with the true current state of the repo.
+Foundation/hygiene work remaining (see `PLAN.md`):
+*   [ ] **Frontend Smoke Tests**: no test runner is configured for `frontend/` yet. Recommended: `vitest` + `@testing-library/react` with 1-2 smoke tests (e.g. `Sidebar` renders, route navigation works).
 
 Larger features (planned for after the foundation work above lands):
 *   [ ] **Multi-Document Retrieval & Source Citations**: Query across selected PDFs, with inline page/chunk references in responses.
@@ -137,6 +138,14 @@ Larger features (planned for after the foundation work above lands):
    docker-compose up --build
    ```
    *Access the app at `http://localhost:3000`*. The frontend container is built with `VITE_API_BASE_URL=http://localhost:8000` (browser-reachable) so it can call the backend container.
+
+5. **Test & Lint**
+   ```bash
+   # Backend
+   cd backend && pytest tests/ && ruff check app tests
+   # Frontend
+   cd frontend && npm run lint
+   ```
 
 ---
 **Built for the next generation of System Architects.**
