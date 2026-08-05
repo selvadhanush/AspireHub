@@ -22,7 +22,7 @@ def mock_vector_repo():
     no-op mock; individual tests override .return_value/.side_effect.
     """
     repo = MagicMock(spec=VectorStoreRepository)
-    repo.retrieve_context.return_value = ""
+    repo.retrieve_context.return_value = ("", [])
     app.dependency_overrides[get_vector_store_repo] = lambda: repo
     yield repo
     app.dependency_overrides.pop(get_vector_store_repo, None)

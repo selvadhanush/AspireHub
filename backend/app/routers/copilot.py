@@ -3,19 +3,19 @@ from fastapi import APIRouter, Depends
 from app.dependencies import get_vector_store_repo, require_groq_api_key
 from app.exceptions import LLMCallError
 from app.repositories.vector_store import VectorStoreRepository
-from app.schemas.copilot import DesignRequest, InterviewRequest
+from app.schemas.copilot import DesignRequest, DesignResponse, InterviewRequest
 from app.services.llm import chat
 
 router = APIRouter(prefix="/copilot")
 
 
-@router.post("/design")
+@router.post("/design", response_model=DesignResponse)
 async def generate_system_design(
     request: DesignRequest,
     repo: VectorStoreRepository = Depends(get_vector_store_repo),
     _: str = Depends(require_groq_api_key),
 ):
-    context = repo.retrieve_context(request.prompt, k=3)
+    context, sources = repo.retrieve_context(request.prompt, k=3, document_ids=request.document_ids)
 
     system_prompt = (
         "You are an expert system design architect. Your task is to generate a comprehensive system design based on the user's request. "
@@ -42,7 +42,7 @@ async def generate_system_design(
     except Exception as e:
         raise LLMCallError(str(e))
 
-    return {"response": content}
+    return DesignResponse(response=content, sources=sources)
 
 
 @router.post("/interview")
