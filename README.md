@@ -98,17 +98,17 @@ graph TD
 *   [x] **Minimal Test Coverage**: `pytest` route tests (`backend/tests/`) with the Groq client mocked, plus `ruff` linting (`backend/pyproject.toml`) for the backend.
 *   [x] **Docs Pass**: README and `CLAUDE.md` brought in sync with the current repo state.
 *   [x] **Backend Layered Architecture**: `backend/app/` now has `schemas/`, `repositories/vector_store.py` (all Chroma access behind one `VectorStoreRepository`, embedding model/Chroma handle built once instead of per-request), `dependencies.py` (`Depends`-based providers), `exceptions.py` (typed `AppError` hierarchy + global handler replacing per-route blanket `except Exception`), and `logging.py` (per-request structured logging). No external behavior change — same 4 endpoints, same responses.
+*   [x] **API Integration Test Coverage**: `backend/tests/` split into `test_learning.py`/`test_copilot.py` with shared `conftest.py` fixtures (mocked `VectorStoreRepository`, hand-rolled in-memory PDF fixtures, Groq-key overrides) — 23 tests covering happy paths and error paths (bad uploads, missing `GROQ_API_KEY`, malformed requests, empty context) for all 4 endpoints.
+*   [x] **Multi-Document Retrieval & Source Citations**: `/upload` now chunks per-page and tags each chunk with `document_id`/`filename`/`page_number` metadata; `/ask` and `/copilot/design` accept an optional `document_ids` list to scope retrieval and return a `sources` list of the documents/pages actually used. A document picker in the Learning Hub sidebar (shared with the Copilot page) lets you scope questions to selected uploads, and responses show a "Sources: file p.N" footer.
 
 ## 🔮 Planned Next
 
 Foundation/hygiene work remaining (see `PLAN.md`):
 *   [ ] **Frontend Smoke Tests**: no test runner is configured for `frontend/` yet. Recommended: `vitest` + `@testing-library/react` with 1-2 smoke tests (e.g. `Sidebar` renders, route navigation works).
-*   [ ] **API Integration Test Coverage**: expand `backend/tests/` beyond today's 3 smoke tests to cover all 4 endpoints' error paths (bad uploads, missing `GROQ_API_KEY`, malformed requests) against the new layered structure — planned in `PLAN.md`, not yet implemented.
 
 Larger features (planned for after the foundation work above lands):
-*   [ ] **Multi-Document Retrieval & Source Citations**: Query across selected PDFs, with inline page/chunk references in responses.
 *   [ ] **Accounts & Persistent Chat History**: JWT-based auth, per-user document/session isolation, and chat history that survives reloads (currently the interview module is fully stateless).
-*   [ ] **Performance**: Singleton embedding/vectorstore initialization, streaming LLM responses, lightweight query caching.
+*   [ ] **Performance**: Streaming LLM responses and a lightweight retrieval cache (the embedding model/vectorstore singleton is already in place).
 *   [ ] **Security Hardening**: Locked-down CORS, rate limiting, input validation on uploads.
 
 ---
