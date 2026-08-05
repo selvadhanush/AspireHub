@@ -1,8 +1,17 @@
+from collections.abc import Generator
 from dataclasses import dataclass
 
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
 from app import config
-from app.exceptions import LLMConfigError
+from app.db import SessionLocal
+from app.exceptions import InvalidTokenError, LLMConfigError
+from app.models.user import User
+from app.repositories import user_repo
 from app.repositories.vector_store import VectorStoreRepository
+from app.services.auth import decode_access_token
 
 
 @dataclass(frozen=True)
@@ -39,3 +48,29 @@ def require_groq_api_key() -> str:
     if not config.GROQ_API_KEY:
         raise LLMConfigError("GROQ_API_KEY is not configured.")
     return config.GROQ_API_KEY
+
+
+def get_db() -> Generator[Session, None, None]:
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+_bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    # HTTPBearer (not OAuth2PasswordBearer) since /auth/login takes JSON,
+    # not an OAuth2 form-encoded body.
+    if credentials is None:
+        raise InvalidTokenError("Missing authentication token.")
+    user_id = decode_access_token(credentials.credentials)
+    user = user_repo.get_by_id(db, user_id)
+    if user is None:
+        raise InvalidTokenError("User for this token no longer exists.")
+    return user

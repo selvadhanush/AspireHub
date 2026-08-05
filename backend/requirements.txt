@@ -12,6 +12,11 @@ python-dotenv==1.2.2
 torch==2.11.0
 sentence-transformers==5.4.1
 python-multipart==0.0.27
+SQLAlchemy==2.0.36
+PyJWT==2.10.1
+passlib[bcrypt]==1.7.4
+bcrypt==4.2.1
+email-validator==2.2.0
 pytest==9.1.1
 httpx==0.28.1
 ruff==0.16.1
