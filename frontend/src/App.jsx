@@ -21,6 +21,7 @@ import './App.css';
 import { DocumentsProvider, useDocuments } from './context/DocumentsContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { apiFetch } from './api/client';
+import { streamChatResponse } from './hooks/useStreamingFetch';
 import RequireAuth from './components/RequireAuth';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -260,34 +261,41 @@ function LearningPage() {
     e.preventDefault();
     if (!query.trim() || loading) return;
 
-    const userMsg = { sender: 'user', text: query };
-    setChat(prev => [...prev, userMsg]);
+    const promptText = query;
+    setChat(prev => [...prev, { sender: 'user', text: promptText }, { sender: 'ai', text: '' }]);
     setQuery('');
     setLoading(true);
+
+    const appendToLastAiMessage = (patch) => {
+      setChat(prev => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        next[next.length - 1] = { ...last, ...(typeof patch === 'function' ? patch(last) : patch) };
+        return next;
+      });
+    };
 
     try {
       const res = await apiFetch('/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: userMsg.text,
+          prompt: promptText,
           document_ids: selectedIds.length ? selectedIds : null,
           session_id: sessionId,
         }),
       });
-      const data = await res.json();
-      if (res.ok) {
-        setSessionId(data.session_id);
+      const { sessionId: newSessionId, sources, error } = await streamChatResponse(res, (token) => {
+        appendToLastAiMessage((last) => ({ text: last.text + token }));
+      });
+      if (newSessionId) {
+        setSessionId(newSessionId);
         setHistoryRefresh((n) => n + 1);
       }
-      setChat(prev => [
-        ...prev,
-        res.ok
-          ? { sender: 'ai', text: data.response, sources: data.sources }
-          : { sender: 'ai', text: `Error: ${data.detail}` },
-      ]);
+      if (sources) appendToLastAiMessage({ sources });
+      if (error) appendToLastAiMessage((last) => ({ text: `${last.text}\n\n⚠️ ${error}` }));
     } catch (err) {
-      setChat(prev => [...prev, { sender: 'ai', text: 'Failed to connect to server.' }]);
+      appendToLastAiMessage({ text: `Error: ${err.message}` });
     }
     setLoading(false);
   };
@@ -361,16 +369,10 @@ function LearningPage() {
               <p>No conversation yet. Upload a document to start learning!</p>
             </div>
           )}
+          {/* The streaming answer renders as a normal (initially empty,
+              growing) chat message via `chat.map` above -- no separate
+              "processing" bubble needed once tokens start arriving. */}
           {chat.map((msg, idx) => <ChatMessage key={idx} msg={msg} />)}
-          {loading && (
-            <div className="message ai">
-              <div className="avatar"><Bot size={20} /></div>
-              <div className="bubble" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Loader2 size={16} className="animate-spin" />
-                <span>Processing context...</span>
-              </div>
-            </div>
-          )}
           <div ref={messagesEndRef} />
         </div>
 
@@ -404,7 +406,7 @@ function CopilotPage() {
     if (!prompt.trim() || loading) return;
 
     setLoading(true);
-    setDesign(null);
+    setDesign('');
     setSources([]);
 
     try {
@@ -417,15 +419,17 @@ function CopilotPage() {
           session_id: sessionId,
         }),
       });
-      const data = await res.json();
-      if (res.ok) {
-        setDesign(data.response);
-        setSources(data.sources || []);
-        setSessionId(data.session_id);
+      const { sessionId: newSessionId, sources: newSources, error } = await streamChatResponse(res, (token) => {
+        setDesign((prev) => (prev || '') + token);
+      });
+      if (newSessionId) {
+        setSessionId(newSessionId);
         setHistoryRefresh((n) => n + 1);
       }
+      if (newSources) setSources(newSources);
+      if (error) setDesign((prev) => `${prev || ''}\n\n> ⚠️ ${error}`);
     } catch (err) {
-      console.error(err);
+      setDesign(`⚠️ ${err.message}`);
     }
     setLoading(false);
   };
@@ -475,7 +479,7 @@ function CopilotPage() {
         </form>
       </div>
 
-      {loading && (
+      {loading && !design && (
         <div style={{ textAlign: 'center', padding: '4rem' }}>
           <Loader2 size={48} className="animate-spin" style={{ color: 'var(--primary)', marginBottom: '1rem' }} />
           <p style={{ fontWeight: 500 }}>Generating Architectural Blueprint...</p>
@@ -567,20 +571,33 @@ function InterviewPage() {
 
   const handleInterview = async (currentSessionId, message) => {
     setLoading(true);
+    setChat(prev => [...prev, { role: 'assistant', content: '' }]);
+
+    const appendToLastMessage = (patch) => {
+      setChat(prev => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        next[next.length - 1] = { ...last, ...(typeof patch === 'function' ? patch(last) : patch) };
+        return next;
+      });
+    };
+
     try {
       const res = await apiFetch('/copilot/interview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_id: currentSessionId, message }),
       });
-      const data = await res.json();
-      if (res.ok) {
-        setSessionId(data.session_id);
+      const { sessionId: newSessionId, error } = await streamChatResponse(res, (token) => {
+        appendToLastMessage((last) => ({ content: last.content + token }));
+      });
+      if (newSessionId) {
+        setSessionId(newSessionId);
         setHistoryRefresh((n) => n + 1);
-        setChat(prev => [...prev, { role: 'assistant', content: data.response }]);
       }
+      if (error) appendToLastMessage((last) => ({ content: `${last.content}\n\n⚠️ ${error}` }));
     } catch (err) {
-      console.error(err);
+      appendToLastMessage({ content: `⚠️ ${err.message}` });
     }
     setLoading(false);
   };
@@ -623,16 +640,9 @@ function InterviewPage() {
 
       <div className="chat-container card">
         <div className="messages-list">
+          {/* The streaming reply renders as a normal (initially empty,
+              growing) chat message via `chat.map` above. */}
           {chat.map((msg, idx) => <ChatMessage key={idx} msg={msg} />)}
-          {loading && (
-            <div className="message ai">
-              <div className="avatar"><Bot size={20} /></div>
-              <div className="bubble" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Loader2 size={16} className="animate-spin" />
-                <span>Interviewer is thinking...</span>
-              </div>
-            </div>
-          )}
           <div ref={messagesEndRef} />
         </div>
 
