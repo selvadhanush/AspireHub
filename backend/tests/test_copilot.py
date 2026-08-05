@@ -7,11 +7,11 @@ def test_design_happy_path_200(client, mock_vector_repo, override_groq_ok):
         response = client.post("/copilot/design", json={"prompt": "Design a URL shortener"})
 
     assert response.status_code == 200
-    assert response.json() == {"response": "### 1. Requirements\n..."}
+    assert response.json() == {"response": "### 1. Requirements\n...", "sources": []}
 
 
 def test_design_context_found_included_in_prompt(client, mock_vector_repo, override_groq_ok):
-    mock_vector_repo.retrieve_context.return_value = "retrieved doc content"
+    mock_vector_repo.retrieve_context.return_value = ("retrieved doc content", [])
 
     with patch("app.routers.copilot.chat", new_callable=AsyncMock) as mock_chat:
         mock_chat.return_value = "design doc"
@@ -21,8 +21,28 @@ def test_design_context_found_included_in_prompt(client, mock_vector_repo, overr
     assert "retrieved doc content" in system_prompt
 
 
+def test_design_returns_sources_from_retrieved_chunks(client, mock_vector_repo, override_groq_ok):
+    mock_vector_repo.retrieve_context.return_value = ("context", [{"filename": "sample.pdf", "page_number": 1}])
+
+    with patch("app.routers.copilot.chat", new_callable=AsyncMock) as mock_chat:
+        mock_chat.return_value = "design doc"
+        response = client.post("/copilot/design", json={"prompt": "Design a URL shortener"})
+
+    assert response.json()["sources"] == [{"filename": "sample.pdf", "page_number": 1}]
+
+
+def test_design_passes_document_ids_through_to_retrieval(client, mock_vector_repo, override_groq_ok):
+    with patch("app.routers.copilot.chat", new_callable=AsyncMock) as mock_chat:
+        mock_chat.return_value = "design doc"
+        client.post("/copilot/design", json={"prompt": "Design a URL shortener", "document_ids": ["doc-1"]})
+
+    mock_vector_repo.retrieve_context.assert_called_once_with(
+        "Design a URL shortener", k=3, document_ids=["doc-1"]
+    )
+
+
 def test_design_context_empty_still_200(client, mock_vector_repo, override_groq_ok):
-    mock_vector_repo.retrieve_context.return_value = ""
+    mock_vector_repo.retrieve_context.return_value = ("", [])
 
     with patch("app.routers.copilot.chat", new_callable=AsyncMock) as mock_chat:
         mock_chat.return_value = "design doc"
