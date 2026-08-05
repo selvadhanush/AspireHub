@@ -1,48 +1,48 @@
 import io
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
-from langchain_chroma import Chroma
-from langchain_huggingface import HuggingFaceEmbeddings
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from pydantic import BaseModel
 from pypdf import PdfReader
 
-from app.config import CHROMA_PERSIST_DIR, EMBEDDING_MODEL, GROQ_API_KEY
+from app.dependencies import get_vector_store_repo, require_groq_api_key
+from app.exceptions import DocumentProcessingError, LLMCallError
+from app.repositories.vector_store import VectorStoreRepository
+from app.schemas.learning import AskRequest, UploadResponse
 from app.services.llm import chat
-from app.services.rag import retrieve_context
 
 router = APIRouter()
 
 
-class AskRequest(BaseModel):
-    prompt: str
-
-
 @router.post("/ask")
-async def ask_question(request: AskRequest):
-    if not GROQ_API_KEY:
-        raise HTTPException(status_code=500, detail="GROQ_API_KEY is not configured.")
+async def ask_question(
+    request: AskRequest,
+    repo: VectorStoreRepository = Depends(get_vector_store_repo),
+    _: str = Depends(require_groq_api_key),
+):
+    context = repo.retrieve_context(request.prompt, k=3)
+
+    if context:
+        system_prompt = (
+            "You are a helpful AI assistant. Answer the user's question based ONLY on the following context. "
+            "If the answer is not in the context, say 'I don't have enough information to answer that based on the uploaded documents.'\n\n"
+            "Context:\n" + context
+        )
+    else:
+        system_prompt = "You are a helpful AI assistant."
 
     try:
-        context = retrieve_context(request.prompt, k=3)
-
-        if context:
-            system_prompt = (
-                "You are a helpful AI assistant. Answer the user's question based ONLY on the following context. "
-                "If the answer is not in the context, say 'I don't have enough information to answer that based on the uploaded documents.'\n\n"
-                "Context:\n" + context
-            )
-        else:
-            system_prompt = "You are a helpful AI assistant."
-
         content = await chat(system_prompt, [{"role": "user", "content": request.prompt}])
-        return {"response": content}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise LLMCallError(str(e))
+
+    return {"response": content}
 
 
-@router.post("/upload")
-async def upload_pdf(file: UploadFile = File(...)):
+@router.post("/upload", response_model=UploadResponse)
+async def upload_pdf(
+    file: UploadFile = File(...),
+    repo: VectorStoreRepository = Depends(get_vector_store_repo),
+):
     if not file.filename.endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are allowed.")
 
@@ -61,7 +61,7 @@ async def upload_pdf(file: UploadFile = File(...)):
         if not clean_text:
             raise HTTPException(status_code=400, detail="Could not extract text from the PDF.")
 
-        # 2. Split Text into Chunks
+        # Split text into chunks
         text_splitter = RecursiveCharacterTextSplitter(
             chunk_size=1000,
             chunk_overlap=200,
@@ -69,18 +69,15 @@ async def upload_pdf(file: UploadFile = File(...)):
         )
         chunks = text_splitter.split_text(clean_text)
 
-        # 3. Generate Embeddings & Store in Vector DB (ChromaDB)
-        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
-        Chroma.from_texts(
-            texts=chunks,
-            embedding=embeddings,
-            persist_directory=CHROMA_PERSIST_DIR,
-        )
+        # Generate embeddings & store in the vector DB (ChromaDB)
+        repo.add_texts(chunks)
 
-        return {
-            "message": "Data stored in vector DB",
-            "filename": file.filename,
-            "chunks_created": len(chunks),
-        }
+        return UploadResponse(
+            message="Data stored in vector DB",
+            filename=file.filename,
+            chunks_created=len(chunks),
+        )
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to process PDF: {str(e)}")
+        raise DocumentProcessingError(f"Failed to process PDF: {str(e)}")
