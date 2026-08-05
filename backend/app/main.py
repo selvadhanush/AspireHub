@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.db import init_db
 from app.exceptions import register_exception_handlers
 from app.logging import RequestLoggingMiddleware
-from app.routers import auth, copilot, learning
+from app.routers import auth, copilot, learning, sessions
 
 
 @asynccontextmanager
@@ -31,6 +31,7 @@ register_exception_handlers(app)
 app.include_router(learning.router)
 app.include_router(copilot.router)
 app.include_router(auth.router)
+app.include_router(sessions.router)
 
 
 @app.get("/")
