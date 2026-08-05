@@ -101,6 +101,7 @@ graph TD
 *   [x] **API Integration Test Coverage**: `backend/tests/` split into `test_learning.py`/`test_copilot.py` with shared `conftest.py` fixtures (mocked `VectorStoreRepository`, hand-rolled in-memory PDF fixtures, Groq-key overrides) — 23 tests covering happy paths and error paths (bad uploads, missing `GROQ_API_KEY`, malformed requests, empty context) for all 4 endpoints.
 *   [x] **Multi-Document Retrieval & Source Citations**: `/upload` now chunks per-page and tags each chunk with `document_id`/`filename`/`page_number` metadata; `/ask` and `/copilot/design` accept an optional `document_ids` list to scope retrieval and return a `sources` list of the documents/pages actually used. A document picker in the Learning Hub sidebar (shared with the Copilot page) lets you scope questions to selected uploads, and responses show a "Sources: file p.N" footer.
 *   [x] **Accounts & Persistent Chat History**: JWT-based auth (`POST /auth/register`, `POST /auth/login`, `GET /auth/me`) backed by a SQLite persistence layer (`backend/app/db.py`, SQLAlchemy models for users/documents/chat sessions/messages). `/upload`, `/ask`, `/copilot/design`, `/copilot/interview` all now require a valid token; uploaded documents are owned per-user, and every exchange across all three modules is persisted to a `ChatSession`/`ChatMessage` history retrievable via `GET /sessions`, `GET /sessions/{id}`, `DELETE /sessions/{id}`. `/copilot/interview`'s request shape changed from client-resends-full-history to server-owns-history (`{session_id, message}`). Frontend: login/register pages, a `RequireAuth` route guard, and a per-module history sidebar to reopen past sessions.
+*   [x] **Streaming Responses & Retrieval Caching**: `/ask`, `/copilot/design`, `/copilot/interview` now stream tokens as they arrive (Groq `stream=True`) instead of blocking for the full completion — the session id moves to an `X-Session-Id` response header, and `/ask`/`/copilot/design` append a `sources` JSON payload after a sentinel marker in the streamed body. The embedding model/vectorstore and Groq client are now built once at app startup (`app.state`, via a FastAPI `lifespan`) rather than as bare module globals, and a small in-memory LRU (`RetrievalCache`) skips redundant Chroma lookups for repeated identical `(prompt, document_ids)` queries. `backend/Dockerfile` is now a multi-stage build so the final image doesn't carry build tooling.
 
 ## 🔮 Planned Next
 
@@ -108,7 +109,6 @@ Foundation/hygiene work remaining (see `PLAN.md`):
 *   [ ] **Frontend Smoke Tests**: no test runner is configured for `frontend/` yet. Recommended: `vitest` + `@testing-library/react` with 1-2 smoke tests (e.g. `Sidebar` renders, route navigation works).
 
 Larger features (planned for after the foundation work above lands):
-*   [ ] **Performance**: Streaming LLM responses and a lightweight retrieval cache (the embedding model/vectorstore singleton is already in place).
 *   [ ] **Security Hardening**: Locked-down CORS, rate limiting, input validation on uploads, JWT expiry/refresh.
 
 ---

@@ -1,27 +1,46 @@
+import asyncio
 import io
+import json
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from groq import AsyncGroq
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
-from app.dependencies import get_current_user, get_db, get_vector_store_repo, require_groq_api_key
-from app.exceptions import DocumentProcessingError, LLMCallError
+from app.dependencies import (
+    get_current_user,
+    get_db,
+    get_groq_client,
+    get_retrieval_cache,
+    get_vector_store_repo,
+    require_groq_api_key,
+)
+from app.exceptions import DocumentProcessingError
 from app.models.user import User
 from app.repositories import document_repo
 from app.repositories.vector_store import VectorStoreRepository
-from app.schemas.learning import AskRequest, AskResponse, DocumentInfo, UploadResponse
+from app.schemas.learning import AskRequest, DocumentInfo, UploadResponse
 from app.services import chat_history
-from app.services.llm import chat
+from app.services.cache import RetrievalCache
+from app.services.llm import chat_stream
 
 router = APIRouter()
 
+# Trailing marker in the streamed body that separates answer tokens from a
+# JSON-encoded sources list. Frontend's stream reader splits on this.
+SOURCES_SENTINEL = "\n\n<<<SOURCES>>>"
+ERROR_SENTINEL = "\n\n<<<ERROR>>>"
 
-@router.post("/ask", response_model=AskResponse)
+
+@router.post("/ask")
 async def ask_question(
     request: AskRequest,
     repo: VectorStoreRepository = Depends(get_vector_store_repo),
+    groq_client: AsyncGroq = Depends(get_groq_client),
+    cache: RetrievalCache = Depends(get_retrieval_cache),
     _: str = Depends(require_groq_api_key),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -33,7 +52,12 @@ async def ask_question(
         for document_id in request.document_ids:
             document_repo.get_owned(db, current_user.id, document_id)
 
-    context, sources = repo.retrieve_context(request.prompt, k=3, document_ids=request.document_ids)
+    cached = cache.get(request.prompt, request.document_ids)
+    if cached is not None:
+        context, sources = cached
+    else:
+        context, sources = repo.retrieve_context(request.prompt, k=3, document_ids=request.document_ids)
+        cache.set(request.prompt, request.document_ids, (context, sources))
 
     if context:
         system_prompt = (
@@ -44,16 +68,34 @@ async def ask_question(
     else:
         system_prompt = "You are a helpful AI assistant."
 
-    try:
-        content = await chat(system_prompt, [{"role": "user", "content": request.prompt}])
-    except Exception as e:
-        raise LLMCallError(str(e))
-
+    # Created/reused before streaming starts (using the request-scoped `db`)
+    # so its id can go in a response header, sent before the body streams.
     session = chat_history.get_or_create_session(db, current_user.id, "learning", request.session_id)
-    chat_history.append_message(db, session.id, "user", request.prompt)
-    chat_history.append_message(db, session.id, "assistant", content, sources=sources)
 
-    return AskResponse(response=content, sources=sources, session_id=session.id)
+    async def generate():
+        full_text = ""
+        try:
+            async for token in chat_stream(groq_client, system_prompt, [{"role": "user", "content": request.prompt}]):
+                full_text += token
+                yield token
+        except Exception as e:
+            # Status 200 has already been sent by the time streaming starts,
+            # so a mid-stream failure can't become an HTTP 500 -- it surfaces
+            # as an in-band error marker instead. Nothing gets persisted.
+            yield ERROR_SENTINEL + str(e)
+            return
+
+        yield SOURCES_SENTINEL + json.dumps(sources)
+        # append_exchange opens its own DB session -- the request-scoped
+        # `db` above is torn down by the time this generator runs, since
+        # StreamingResponse's body is sent after the endpoint returns.
+        await asyncio.to_thread(chat_history.append_exchange, session.id, request.prompt, full_text, sources)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/plain",
+        headers={"X-Session-Id": str(session.id)},
+    )
 
 
 @router.get("/documents", response_model=list[DocumentInfo])

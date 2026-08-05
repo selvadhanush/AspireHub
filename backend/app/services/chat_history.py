@@ -2,6 +2,7 @@ import json
 
 from sqlalchemy.orm import Session
 
+from app.db import SessionLocal
 from app.exceptions import NotFoundError
 from app.models.chat import ChatMessage, ChatSession
 
@@ -66,6 +67,30 @@ def get_session_messages(db: Session, session_id: int) -> list[ChatMessage]:
         .order_by(ChatMessage.created_at.asc())
         .all()
     )
+
+
+def append_exchange(
+    session_id: int,
+    user_content: str | None,
+    assistant_content: str,
+    sources: list[dict] | None = None,
+) -> None:
+    """Persists a user+assistant turn using its own DB session, rather than
+    a request-scoped one from Depends(get_db). Needed for streaming routes:
+    a StreamingResponse's body generator runs *after* the endpoint function
+    returns, by which point FastAPI has already torn down the request's
+    yield-based dependencies (including the injected db session) -- so
+    reusing that session here would operate on an already-closed
+    connection. This gets its own, called via asyncio.to_thread since it's
+    a blocking SQLAlchemy call.
+    """
+    db = SessionLocal()
+    try:
+        if user_content:
+            append_message(db, session_id, "user", user_content)
+        append_message(db, session_id, "assistant", assistant_content, sources=sources)
+    finally:
+        db.close()
 
 
 def delete_session(db: Session, user_id: int, session_id: int) -> None:

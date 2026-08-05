@@ -1,8 +1,9 @@
 from collections.abc import Generator
 from dataclasses import dataclass
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from groq import AsyncGroq
 from sqlalchemy.orm import Session
 
 from app import config
@@ -12,6 +13,7 @@ from app.models.user import User
 from app.repositories import user_repo
 from app.repositories.vector_store import VectorStoreRepository
 from app.services.auth import decode_access_token
+from app.services.cache import RetrievalCache
 
 
 @dataclass(frozen=True)
@@ -31,17 +33,30 @@ def get_settings() -> Settings:
     )
 
 
-# Module-level singleton: the embedding model + Chroma handle are expensive
-# to construct, so build them once and reuse across requests instead of the
-# pre-refactor pattern of re-instantiating them on every /upload and /ask call.
-_vector_store_repo: VectorStoreRepository | None = None
+# The embedding model / Chroma handle, Groq client, and retrieval cache are
+# expensive-or-stateful singletons, built once in main.py's lifespan and
+# hung off app.state instead of the pre-refactor pattern of re-instantiating
+# them per request. Each getter below also lazily builds-and-caches onto
+# app.state if lifespan hasn't run (e.g. a TestClient() used without the
+# `with` context manager) -- defensive, not the primary path.
 
 
-def get_vector_store_repo() -> VectorStoreRepository:
-    global _vector_store_repo
-    if _vector_store_repo is None:
-        _vector_store_repo = VectorStoreRepository()
-    return _vector_store_repo
+def get_vector_store_repo(request: Request) -> VectorStoreRepository:
+    if not hasattr(request.app.state, "vector_store_repo"):
+        request.app.state.vector_store_repo = VectorStoreRepository()
+    return request.app.state.vector_store_repo
+
+
+def get_groq_client(request: Request) -> AsyncGroq | None:
+    if not hasattr(request.app.state, "groq_client"):
+        request.app.state.groq_client = AsyncGroq(api_key=config.GROQ_API_KEY) if config.GROQ_API_KEY else None
+    return request.app.state.groq_client
+
+
+def get_retrieval_cache(request: Request) -> RetrievalCache:
+    if not hasattr(request.app.state, "retrieval_cache"):
+        request.app.state.retrieval_cache = RetrievalCache()
+    return request.app.state.retrieval_cache
 
 
 def require_groq_api_key() -> str:

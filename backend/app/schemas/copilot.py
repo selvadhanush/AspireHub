@@ -1,18 +1,12 @@
 from pydantic import BaseModel
 
-from app.schemas.learning import SourceRef
-
 
 class DesignRequest(BaseModel):
     prompt: str
     document_ids: list[str] | None = None
+    # See AskRequest -- the response is a streamed plain-text body, session
+    # id via the X-Session-Id header, not a JSON envelope.
     session_id: int | None = None
-
-
-class DesignResponse(BaseModel):
-    response: str
-    sources: list[SourceRef]
-    session_id: int
 
 
 class Message(BaseModel):
@@ -30,8 +24,3 @@ class InterviewRequest(BaseModel):
 
     session_id: int | None = None
     message: str = ""
-
-
-class InterviewResponse(BaseModel):
-    response: str
-    session_id: int
