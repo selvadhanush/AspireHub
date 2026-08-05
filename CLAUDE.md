@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-AspireHub is an AI engineering workspace with three modules: a RAG-based document Q&A hub (upload a PDF, ask questions grounded in it), a system-design copilot (generates architecture docs with Mermaid diagrams), and a FAANG-style mock interview simulator. It's a two-service app: a FastAPI backend and a React/Vite frontend, talking to Groq (LLM inference) and a local ChromaDB vector store.
+AspireHub is an AI engineering workspace with three modules: a RAG-based document Q&A hub (upload a PDF, ask questions grounded in it), a system-design copilot (generates architecture docs with Mermaid diagrams), and a FAANG-style mock interview simulator. It's a two-service app: a FastAPI backend and a React/Vite frontend, talking to Groq (LLM inference), a local ChromaDB vector store, and a local SQLite database (accounts, document ownership, chat history).
 
 ## Commands
 
@@ -13,8 +13,10 @@ AspireHub is an AI engineering workspace with three modules: a RAG-based documen
 pip install -r requirements.txt      # install deps (includes CPU torch via --extra-index-url)
 uvicorn app.main:app --reload        # run dev server on :8000
 python check_db.py                   # inspect local chroma_db contents (chunk count/sample)
+pytest tests/                        # run the backend test suite (Groq/Chroma mocked, SQLite in-memory)
+ruff check app tests                 # lint
 ```
-Requires `backend/.env` with `GROQ_API_KEY=...` (no `.env.example` currently exists in the repo).
+Requires `backend/.env` with `GROQ_API_KEY=...` (see `backend/.env.example`). `JWT_SECRET_KEY` has an insecure dev-only default in `config.py` if unset — fine for local dev, must be overridden for anything shared.
 
 ### Frontend (`frontend/`)
 ```bash
@@ -24,6 +26,7 @@ npm run build
 npm run lint       # ESLint (flat config, react-hooks + react-refresh plugins)
 npm run preview
 ```
+No frontend test runner is configured yet (see README's "Planned Next").
 
 ### Docker
 ```bash
@@ -31,46 +34,52 @@ docker-compose up --build
 ```
 `docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile` are tracked in git. Frontend's Dockerfile builds via Vite → serves static output through nginx on port 80 (mapped to `3000` in compose); backend runs `uvicorn` on `8000`. Frontend build accepts a `VITE_API_BASE_URL` build arg (see `docker-compose.yml`) so the containerized frontend can reach the containerized backend.
 
-There is no test suite and no CI configured in this repo currently.
-
 ## Architecture
 
-### Backend is a routers/services split under `backend/app/`
-- `backend/app/main.py` — FastAPI app creation, CORS, router includes, health check (`GET /`).
-- `backend/app/config.py` — env loading (`GROQ_API_KEY`) and constants (Chroma persist dir, embedding model name, LLM model name).
-- `backend/app/services/rag.py` — `get_vectorstore()` / `retrieve_context()`, shared by `/ask` and `/copilot/design` (previously duplicated).
-- `backend/app/services/llm.py` — Groq client init + a `chat()` helper used by all three Groq-calling routes.
-- `backend/app/routers/learning.py` — `POST /upload`, `POST /ask`.
-- `backend/app/routers/copilot.py` — `POST /copilot/design`, `POST /copilot/interview`.
+### Backend is a layered monolith under `backend/app/`
+- `backend/app/main.py` — FastAPI app creation (with a `lifespan` that calls `init_db()` on startup), CORS, router includes, health check (`GET /`).
+- `backend/app/config.py` — env loading (`GROQ_API_KEY`, `JWT_SECRET_KEY`/`JWT_ALGORITHM`) and constants (Chroma persist dir, embedding model name, LLM model name).
+- `backend/app/db.py` — SQLAlchemy engine/session/`Base` for the local SQLite DB (`aspirehub.db`, gitignored). No Alembic — `Base.metadata.create_all` on startup.
+- `backend/app/models/` — SQLAlchemy ORM: `User`, `Document` (links a Chroma `document_id` to its owner), `ChatSession`, `ChatMessage`.
+- `backend/app/schemas/` — Pydantic request/response models, split by feature (`learning.py`, `copilot.py`, `auth.py`, `chat.py`).
+- `backend/app/repositories/` — `vector_store.py` (`VectorStoreRepository`, all Chroma access, built once via `dependencies.get_vector_store_repo`), `user_repo.py`, `document_repo.py` (`get_owned` is the per-user document isolation check).
+- `backend/app/services/` — `llm.py` (Groq client + `chat()`), `auth.py` (password hashing via passlib, JWT issue/verify via PyJWT), `chat_history.py` (session/message persistence, `get_session_owned` is the per-user isolation check).
+- `backend/app/dependencies.py` — `Depends`-based providers: `get_settings`, `get_vector_store_repo`, `require_groq_api_key`, `get_db`, `get_current_user` (JWT via `HTTPBearer`, not OAuth2PasswordBearer — login is JSON, not form-encoded).
+- `backend/app/exceptions.py` — typed `AppError` hierarchy (`LLMConfigError`, `LLMCallError`, `DocumentProcessingError`, `AuthError`/`InvalidCredentialsError`/`TokenExpiredError`/`InvalidTokenError`, `UserAlreadyExistsError`, `NotFoundError`) + a global exception handler.
+- `backend/app/logging.py` — per-request structured logging middleware.
+- `backend/app/routers/` — `learning.py` (`/upload`, `/ask`, `/documents`), `copilot.py` (`/copilot/design`, `/copilot/interview`), `auth.py` (`/auth/register`, `/auth/login`, `/auth/me`), `sessions.py` (`/sessions`, `/sessions/{id}`).
 
-Four endpoints total:
-- `GET /` — health check
-- `POST /upload` — PDF → `pypdf` text extraction → `RecursiveCharacterTextSplitter` (1000/200 overlap) → `HuggingFaceEmbeddings` (`all-MiniLM-L6-v2`) → persisted into `./chroma_db` via `langchain_chroma.Chroma`
-- `POST /ask` — RAG query: similarity search (k=3) against the same Chroma store, injects retrieved chunks into a system prompt, calls Groq (`llama-3.1-8b-instant`)
-- `POST /copilot/design` — generates a structured system-design doc (Requirements → HLD w/ Mermaid → Components → DB → APIs → Scaling) via Groq, optionally RAG-augmented from the same vector store
-- `POST /copilot/interview` — stateless multi-turn interview endpoint; the client resends the full message history on every call (no server-side session state)
-
-There's a single global `./chroma_db` — no per-user/session isolation, so all uploads and queries share one store.
+All routes below `GET /` require a valid JWT (`Depends(get_current_user)`):
+- `GET /` — health check (unauthenticated)
+- `POST /auth/register` / `POST /auth/login` — issue a JWT; `GET /auth/me` — current user
+- `POST /upload` — PDF → per-page `pypdf` text extraction → `RecursiveCharacterTextSplitter` (1000/200 overlap) chunked per page (each chunk tagged with `document_id`/`filename`/`page_number` Chroma metadata) → `HuggingFaceEmbeddings` (`all-MiniLM-L6-v2`) → persisted into `./chroma_db`; also records ownership in the SQL `documents` table
+- `GET /documents` — the caller's own uploaded documents (SQL-backed, not a Chroma scan)
+- `POST /ask` — RAG query, optionally scoped to specific `document_ids` (ownership-checked via `document_repo.get_owned`); returns `sources` (filename/page) alongside the answer; persists both turns to a `ChatSession`
+- `POST /copilot/design` — generates a structured system-design doc (Requirements → HLD w/ Mermaid → Components → DB → APIs → Scaling) via Groq, optionally RAG-augmented and multi-doc-scoped like `/ask`; persists to chat history
+- `POST /copilot/interview` — multi-turn interview endpoint; the server owns history now (`{session_id, message}` request, not a client-resent transcript) via `ChatSession`/`ChatMessage`
+- `GET /sessions?module=` / `GET /sessions/{id}` / `DELETE /sessions/{id}` — a user's own chat history, per module (`"learning" | "copilot_design" | "interview"`)
 
 `backend/faiss_index/` (leftover from an earlier iteration before the switch to ChromaDB) has been deleted from disk; nothing references FAISS.
 
-### Frontend is a single-file React app
-`frontend/src/App.jsx` (~440 lines) contains everything: `Sidebar`, `Mermaid` (a wrapper around `mermaid` v11 with a regex-based sanitizer for AI-generated diagram syntax), `ChatMessage`, and the three route pages (`LearningPage`, `CopilotPage`, `InterviewPage`) wired up with React Router v7. No `components/`/`pages/`/`hooks/` split.
+### Frontend
+`frontend/src/App.jsx` still holds most of the UI (`Sidebar`, `Mermaid`, `ChatMessage`, `HistorySidebar`, and the three module pages) — the full `components/`/`pages/`/`hooks/` split is deferred to a later cleanup pass. `context/AuthContext.jsx` and `context/DocumentsContext.jsx` are separate files, as are `api/client.js` (an `apiFetch` wrapper adding the JWT header), `components/RequireAuth.jsx`, and `pages/LoginPage.jsx`/`RegisterPage.jsx`.
 
-The backend URL is read from `import.meta.env.VITE_API_BASE_URL` (falling back to `http://127.0.0.1:8000`) in `App.jsx` — see `frontend/.env.example`.
+The backend URL is read from `import.meta.env.VITE_API_BASE_URL` (falling back to `http://127.0.0.1:8000`) — see `frontend/.env.example`. The JWT is stored in `localStorage` under `aspirehub_token`.
 
-`axios` is a listed dependency but the code uses raw `fetch()`, not axios.
+`axios` is a listed dependency but the code uses raw `fetch()` (via `apiFetch`), not axios.
 
-### Data flow for RAG
-Upload and query both go through the same embedding model and Chroma persist directory, so document context uploaded in one session is visible to any subsequent `/ask` or `/copilot/design` call — there's no isolation between users/sessions.
+### Data flow for RAG + isolation
+Chroma itself has no per-user concept — `document_ids` passed into `/ask`/`/copilot/design` are validated against the SQL `documents` table (`document_repo.get_owned`) before they ever reach a Chroma `where` filter, which is the actual isolation boundary. Chat history isolation works the same way via `chat_history.get_session_owned`.
 
 ## Known rough edges (relevant when touching related code)
 
-- CORS is wide open (`allow_origins=["*"]`, `allow_credentials=True`) and there's no auth on any endpoint.
-- `backend/chroma_db/` and `backend/faiss_index/` (binary vector-store artifacts, containing embedded content from uploaded PDFs) are currently tracked in git with no root `.gitignore` to stop them — a data-leakage and repo-bloat concern to be aware of before adding new binary artifacts.
-- `backend/requirements.txt` as committed is UTF-16 encoded, pip-freeze style, and includes an unused `openai` pin (not imported anywhere in code).
-- `PLAN.md` at the repo root (gitignored) tracks an in-progress cleanup/refactor plan for these issues — check it for current status before duplicating that work.
+- CORS is still wide open (`allow_origins=["*"]`, `allow_credentials=True`) even though routes now require auth — tightening this is planned (`security/isolation-and-hardening`).
+- `JWT_SECRET_KEY` has an insecure hardcoded dev fallback in `config.py`; no token expiry/refresh handling yet.
+- No rate limiting, no max upload size, no `document_ids` format validation.
+- The embedding model/vectorstore/Groq client are module-level singletons already (not per-request), but not yet lifecycle-managed via `app.state`/`lifespan` — a planned cleanup, not a behavior bug.
+- No streaming — `/ask`/`/copilot/design`/`/copilot/interview` block until the full LLM response is ready.
+- `PLAN.md` at the repo root (gitignored) tracks the in-progress improvement plan and its status — check it before duplicating work.
 
 ## Git workflow
 
-This repo's history uses a **branch-per-task pattern**: create a feature branch off `main` (e.g. `phase1`, `phase2`, ... or `chore/x`, `refactor/x`), make small frequent commits within it, then merge back via PR. Follow this pattern rather than committing directly to `main` or batching unrelated changes into one commit.
+This repo's history uses a **branch-per-task pattern**: create a feature branch off `main` (e.g. `phase1`, `phase2`, ... or `chore/x`, `refactor/x`, `feature/x`), make small frequent commits within it, then merge back via PR. Follow this pattern rather than committing directly to `main` or batching unrelated changes into one commit.

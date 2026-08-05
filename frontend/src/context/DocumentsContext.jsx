@@ -1,27 +1,30 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+import { apiFetch } from '../api/client';
+import { useAuth } from './AuthContext';
 
 const DocumentsContext = createContext(null);
 
 export function DocumentsProvider({ children }) {
   const [documents, setDocuments] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
+  const { token } = useAuth();
 
   const refresh = useCallback(async () => {
+    if (!token) return;
     try {
-      const res = await fetch(`${API_BASE}/documents`);
+      const res = await apiFetch('/documents');
       if (!res.ok) return;
       const data = await res.json();
       setDocuments(data);
     } catch (err) {
       console.error('Failed to load documents', err);
     }
-  }, []);
+  }, [token]);
 
   useEffect(() => {
-    // Fetch-on-mount: initial document list load, refreshed again after each
-    // successful upload via the same `refresh()` (see LearningPage).
+    // Fetch-on-mount (and again on login/logout): initial document list
+    // load, refreshed again after each successful upload via the same
+    // `refresh()` (see LearningPage).
     // eslint-disable-next-line react-hooks/set-state-in-effect
     refresh();
   }, [refresh]);

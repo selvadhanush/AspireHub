@@ -42,6 +42,45 @@ class EmbeddingError(AppError):
     status_code = 500
 
 
+class AuthError(AppError):
+    """Base class for authentication failures."""
+
+    status_code = 401
+
+
+class InvalidCredentialsError(AuthError):
+    """Raised on /auth/login when the email/password pair doesn't match."""
+
+    status_code = 401
+
+
+class TokenExpiredError(AuthError):
+    """Raised when a JWT's exp claim has passed."""
+
+    status_code = 401
+
+
+class InvalidTokenError(AuthError):
+    """Raised when a JWT is malformed, has a bad signature, or is missing entirely."""
+
+    status_code = 401
+
+
+class UserAlreadyExistsError(AppError):
+    """Raised on /auth/register when the email is already taken."""
+
+    status_code = 409
+
+
+class NotFoundError(AppError):
+    """Raised for both "doesn't exist" and "exists but isn't yours" cases --
+    deliberately not split into a separate ForbiddenError, so a non-owner
+    can't use the response to distinguish the two.
+    """
+
+    status_code = 404
+
+
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 

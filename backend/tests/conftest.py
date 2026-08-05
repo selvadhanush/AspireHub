@@ -3,10 +3,57 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
-from app.dependencies import get_vector_store_repo, require_groq_api_key
+from app.db import Base
+from app.dependencies import get_current_user, get_db, get_vector_store_repo, require_groq_api_key
 from app.main import app
+from app.repositories import user_repo
 from app.repositories.vector_store import VectorStoreRepository
+from app.services.auth import create_access_token
+
+# In-memory SQLite shared across connections within a test (StaticPool keeps
+# the same connection alive instead of opening a fresh, empty DB per query),
+# isolated from the real backend/aspirehub.db dev database.
+_test_engine = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+_TestSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_test_engine)
+
+
+@pytest.fixture
+def db_session():
+    Base.metadata.create_all(bind=_test_engine)
+    session = _TestSessionLocal()
+    app.dependency_overrides[get_db] = lambda: session
+    try:
+        yield session
+    finally:
+        session.close()
+        app.dependency_overrides.pop(get_db, None)
+        Base.metadata.drop_all(bind=_test_engine)
+
+
+@pytest.fixture
+def test_user(db_session):
+    return user_repo.create(db_session, email="user@test.com", hashed_password="not-a-real-hash")
+
+
+@pytest.fixture
+def auth_headers(test_user):
+    token = create_access_token(test_user.id)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def override_current_user(test_user):
+    app.dependency_overrides[get_current_user] = lambda: test_user
+    yield test_user
+    app.dependency_overrides.pop(get_current_user, None)
 
 
 @pytest.fixture
