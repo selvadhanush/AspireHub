@@ -54,15 +54,15 @@ All routes below `GET /` require a valid JWT (`Depends(get_current_user)`):
 - `POST /auth/register` / `POST /auth/login` — issue a JWT; `GET /auth/me` — current user
 - `POST /upload` — PDF → per-page `pypdf` text extraction → `RecursiveCharacterTextSplitter` (1000/200 overlap) chunked per page (each chunk tagged with `document_id`/`filename`/`page_number` Chroma metadata) → `HuggingFaceEmbeddings` (`all-MiniLM-L6-v2`) → persisted into `./chroma_db`; also records ownership in the SQL `documents` table
 - `GET /documents` — the caller's own uploaded documents (SQL-backed, not a Chroma scan)
-- `POST /ask` — RAG query, optionally scoped to specific `document_ids` (ownership-checked via `document_repo.get_owned`); returns `sources` (filename/page) alongside the answer; persists both turns to a `ChatSession`
-- `POST /copilot/design` — generates a structured system-design doc (Requirements → HLD w/ Mermaid → Components → DB → APIs → Scaling) via Groq, optionally RAG-augmented and multi-doc-scoped like `/ask`; persists to chat history
-- `POST /copilot/interview` — multi-turn interview endpoint; the server owns history now (`{session_id, message}` request, not a client-resent transcript) via `ChatSession`/`ChatMessage`
+- `POST /ask` — RAG query, optionally scoped to specific `document_ids` (ownership-checked via `document_repo.get_owned`, and cached via `RetrievalCache` for repeated identical queries). **Streams** the answer as plain text (`StreamingResponse`, Groq `stream=True` via `services/llm.chat_stream`); the session id comes back as an `X-Session-Id` header (set before the body streams), and a trailing `"\n\n<<<SOURCES>>>" + json` sentinel carries the sources list after the answer text. Persistence happens after the stream completes, via `chat_history.append_exchange` on its own DB session (not the request-scoped one, which is already closed by the time a `StreamingResponse` body generator runs — see that function's docstring). A mid-stream Groq failure can't become an HTTP 500 once headers are sent, so it surfaces as an in-band `"\n\n<<<ERROR>>>"` marker instead.
+- `POST /copilot/design` — same shape as `/ask` (RAG-augmented, multi-doc-scoped, cached, streamed, sources sentinel) but generates a structured system-design doc (Requirements → HLD w/ Mermaid → Components → DB → APIs → Scaling)
+- `POST /copilot/interview` — multi-turn interview endpoint; the server owns history now (`{session_id, message}` request, not a client-resent transcript) via `ChatSession`/`ChatMessage`; also streamed, no sources sentinel
 - `GET /sessions?module=` / `GET /sessions/{id}` / `DELETE /sessions/{id}` — a user's own chat history, per module (`"learning" | "copilot_design" | "interview"`)
 
 `backend/faiss_index/` (leftover from an earlier iteration before the switch to ChromaDB) has been deleted from disk; nothing references FAISS.
 
 ### Frontend
-`frontend/src/App.jsx` still holds most of the UI (`Sidebar`, `Mermaid`, `ChatMessage`, `HistorySidebar`, and the three module pages) — the full `components/`/`pages/`/`hooks/` split is deferred to a later cleanup pass. `context/AuthContext.jsx` and `context/DocumentsContext.jsx` are separate files, as are `api/client.js` (an `apiFetch` wrapper adding the JWT header), `components/RequireAuth.jsx`, and `pages/LoginPage.jsx`/`RegisterPage.jsx`.
+`frontend/src/App.jsx` still holds most of the UI (`Sidebar`, `Mermaid`, `ChatMessage`, `HistorySidebar`, and the three module pages) — the full `components/`/`pages/`/`hooks/` split is deferred to a later cleanup pass. `context/AuthContext.jsx` and `context/DocumentsContext.jsx` are separate files, as are `api/client.js` (an `apiFetch` wrapper adding the JWT header and clearing the session on a 401), `hooks/useStreamingFetch.js` (`streamChatResponse` — consumes the streaming routes above, splitting off the sources/error sentinel), `components/RequireAuth.jsx`, and `pages/LoginPage.jsx`/`RegisterPage.jsx`.
 
 The backend URL is read from `import.meta.env.VITE_API_BASE_URL` (falling back to `http://127.0.0.1:8000`) — see `frontend/.env.example`. The JWT is stored in `localStorage` under `aspirehub_token`.
 
@@ -76,8 +76,6 @@ Chroma itself has no per-user concept — `document_ids` passed into `/ask`/`/co
 - CORS is still wide open (`allow_origins=["*"]`, `allow_credentials=True`) even though routes now require auth — tightening this is planned (`security/isolation-and-hardening`).
 - `JWT_SECRET_KEY` has an insecure hardcoded dev fallback in `config.py`; no token expiry/refresh handling yet.
 - No rate limiting, no max upload size, no `document_ids` format validation.
-- The embedding model/vectorstore/Groq client are module-level singletons already (not per-request), but not yet lifecycle-managed via `app.state`/`lifespan` — a planned cleanup, not a behavior bug.
-- No streaming — `/ask`/`/copilot/design`/`/copilot/interview` block until the full LLM response is ready.
 - `PLAN.md` at the repo root (gitignored) tracks the in-progress improvement plan and its status — check it before duplicating work.
 
 ## Git workflow
