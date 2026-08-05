@@ -16,6 +16,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import mermaid from 'mermaid';
 import './App.css';
+import { DocumentsProvider, useDocuments } from './context/DocumentsContext';
 
 mermaid.initialize({
   startOnLoad: true,
@@ -104,6 +105,7 @@ function Sidebar() {
 function ChatMessage({ msg }) {
   const isAI = msg.sender === 'ai' || msg.role === 'assistant';
   const text = msg.text || msg.content;
+  const sources = msg.sources;
   return (
     <div className={`message ${isAI ? 'ai' : 'user'}`}>
       <div className="avatar">
@@ -111,6 +113,16 @@ function ChatMessage({ msg }) {
       </div>
       <div className="bubble">
         <ReactMarkdown>{text}</ReactMarkdown>
+        {sources && sources.length > 0 && (
+          <div style={{ marginTop: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border)', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+            Sources: {sources.map((s, i) => (
+              <span key={i}>
+                {i > 0 && ', '}
+                {s.filename}{s.page_number != null ? ` p.${s.page_number}` : ''}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -123,6 +135,7 @@ function LearningPage() {
   const [uploadStatus, setUploadStatus] = useState('');
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef(null);
+  const { documents, selectedIds, toggleSelected, refresh } = useDocuments();
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -146,6 +159,7 @@ function LearningPage() {
       });
       const data = await res.json();
       setUploadStatus(res.ok ? `✅ ${selectedFile.name} ready` : `❌ ${data.detail}`);
+      if (res.ok) refresh();
     } catch (err) {
       setUploadStatus('❌ Connection failed');
     }
@@ -164,10 +178,15 @@ function LearningPage() {
       const res = await fetch(`${API_BASE}/ask`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: userMsg.text }),
+        body: JSON.stringify({ prompt: userMsg.text, document_ids: selectedIds.length ? selectedIds : null }),
       });
       const data = await res.json();
-      setChat(prev => [...prev, { sender: 'ai', text: res.ok ? data.response : `Error: ${data.detail}` }]);
+      setChat(prev => [
+        ...prev,
+        res.ok
+          ? { sender: 'ai', text: data.response, sources: data.sources }
+          : { sender: 'ai', text: `Error: ${data.detail}` },
+      ]);
     } catch (err) {
       setChat(prev => [...prev, { sender: 'ai', text: 'Failed to connect to server.' }]);
     }
@@ -195,6 +214,27 @@ function LearningPage() {
           <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>{uploadStatus || "PDF documents up to 10MB"}</span>
         </div>
       </div>
+
+      {documents.length > 0 && (
+        <div className="card" style={{ marginBottom: '1.5rem', padding: '1rem 1.5rem' }}>
+          <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+            Scope to documents (none selected = search all):
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+            {documents.map((doc) => (
+              <label key={doc.document_id} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.9rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={selectedIds.includes(doc.document_id)}
+                  onChange={() => toggleSelected(doc.document_id)}
+                />
+                <FileText size={14} />
+                {doc.filename}
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="chat-container card">
         <div className="messages-list">
@@ -236,7 +276,9 @@ function LearningPage() {
 function CopilotPage() {
   const [prompt, setPrompt] = useState('');
   const [design, setDesign] = useState(null);
+  const [sources, setSources] = useState([]);
   const [loading, setLoading] = useState(false);
+  const { selectedIds } = useDocuments();
 
   const handleGenerate = async (e) => {
     e.preventDefault();
@@ -244,15 +286,19 @@ function CopilotPage() {
 
     setLoading(true);
     setDesign(null);
+    setSources([]);
 
     try {
       const res = await fetch(`${API_BASE}/copilot/design`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify({ prompt, document_ids: selectedIds.length ? selectedIds : null }),
       });
       const data = await res.json();
-      if (res.ok) setDesign(data.response);
+      if (res.ok) {
+        setDesign(data.response);
+        setSources(data.sources || []);
+      }
     } catch (err) {
       console.error(err);
     }
@@ -332,6 +378,16 @@ function CopilotPage() {
           >
             {design}
           </ReactMarkdown>
+          {sources.length > 0 && (
+            <div style={{ marginTop: '1rem', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+              Sources: {sources.map((s, i) => (
+                <span key={i}>
+                  {i > 0 && ', '}
+                  {s.filename}{s.page_number != null ? ` p.${s.page_number}` : ''}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -425,18 +481,20 @@ function InterviewPage() {
 
 function App() {
   return (
-    <Router>
-      <div className="app-layout">
-        <Sidebar />
-        <main className="main-content">
-          <Routes>
-            <Route path="/" element={<LearningPage />} />
-            <Route path="/copilot" element={<CopilotPage />} />
-            <Route path="/interview" element={<InterviewPage />} />
-          </Routes>
-        </main>
-      </div>
-    </Router>
+    <DocumentsProvider>
+      <Router>
+        <div className="app-layout">
+          <Sidebar />
+          <main className="main-content">
+            <Routes>
+              <Route path="/" element={<LearningPage />} />
+              <Route path="/copilot" element={<CopilotPage />} />
+              <Route path="/interview" element={<InterviewPage />} />
+            </Routes>
+          </main>
+        </div>
+      </Router>
+    </DocumentsProvider>
   );
 }
 
