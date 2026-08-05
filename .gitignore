@@ -13,6 +13,9 @@ backend/.env
 backend/chroma_db/
 backend/faiss_index/
 
+# SQLite dev database (users, chat history, document ownership)
+backend/aspirehub.db
+
 # Node
 node_modules/
 dist/
