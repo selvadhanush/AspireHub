@@ -1,16 +1,31 @@
+import asyncio
+import json
+
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
+from groq import AsyncGroq
 from sqlalchemy.orm import Session
 
-from app.dependencies import get_current_user, get_db, get_vector_store_repo, require_groq_api_key
-from app.exceptions import LLMCallError
+from app.dependencies import (
+    get_current_user,
+    get_db,
+    get_groq_client,
+    get_retrieval_cache,
+    get_vector_store_repo,
+    require_groq_api_key,
+)
 from app.models.user import User
 from app.repositories import document_repo
 from app.repositories.vector_store import VectorStoreRepository
-from app.schemas.copilot import DesignRequest, DesignResponse, InterviewRequest, InterviewResponse
+from app.schemas.copilot import DesignRequest, InterviewRequest
 from app.services import chat_history
-from app.services.llm import chat
+from app.services.cache import RetrievalCache
+from app.services.llm import chat_stream
 
 router = APIRouter(prefix="/copilot")
+
+SOURCES_SENTINEL = "\n\n<<<SOURCES>>>"
+ERROR_SENTINEL = "\n\n<<<ERROR>>>"
 
 INTERVIEW_SYSTEM_PROMPT = (
     "You are an expert system design interviewer at a top-tier tech company (FAANG). "
@@ -23,10 +38,12 @@ INTERVIEW_SYSTEM_PROMPT = (
 )
 
 
-@router.post("/design", response_model=DesignResponse)
+@router.post("/design")
 async def generate_system_design(
     request: DesignRequest,
     repo: VectorStoreRepository = Depends(get_vector_store_repo),
+    groq_client: AsyncGroq = Depends(get_groq_client),
+    cache: RetrievalCache = Depends(get_retrieval_cache),
     _: str = Depends(require_groq_api_key),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -35,7 +52,12 @@ async def generate_system_design(
         for document_id in request.document_ids:
             document_repo.get_owned(db, current_user.id, document_id)
 
-    context, sources = repo.retrieve_context(request.prompt, k=3, document_ids=request.document_ids)
+    cached = cache.get(request.prompt, request.document_ids)
+    if cached is not None:
+        context, sources = cached
+    else:
+        context, sources = repo.retrieve_context(request.prompt, k=3, document_ids=request.document_ids)
+        cache.set(request.prompt, request.document_ids, (context, sources))
 
     system_prompt = (
         "You are an expert system design architect. Your task is to generate a comprehensive system design based on the user's request. "
@@ -57,21 +79,32 @@ async def generate_system_design(
     if context:
         system_prompt += f"Use the following provided context to inform your design if relevant:\n\nContext:\n{context}"
 
-    try:
-        content = await chat(system_prompt, [{"role": "user", "content": request.prompt}])
-    except Exception as e:
-        raise LLMCallError(str(e))
-
     session = chat_history.get_or_create_session(db, current_user.id, "copilot_design", request.session_id)
-    chat_history.append_message(db, session.id, "user", request.prompt)
-    chat_history.append_message(db, session.id, "assistant", content, sources=sources)
 
-    return DesignResponse(response=content, sources=sources, session_id=session.id)
+    async def generate():
+        full_text = ""
+        try:
+            async for token in chat_stream(groq_client, system_prompt, [{"role": "user", "content": request.prompt}]):
+                full_text += token
+                yield token
+        except Exception as e:
+            yield ERROR_SENTINEL + str(e)
+            return
+
+        yield SOURCES_SENTINEL + json.dumps(sources)
+        await asyncio.to_thread(chat_history.append_exchange, session.id, request.prompt, full_text, sources)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/plain",
+        headers={"X-Session-Id": str(session.id)},
+    )
 
 
-@router.post("/interview", response_model=InterviewResponse)
+@router.post("/interview")
 async def system_design_interview(
     request: InterviewRequest,
+    groq_client: AsyncGroq = Depends(get_groq_client),
     _: str = Depends(require_groq_api_key),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -81,14 +114,22 @@ async def system_design_interview(
     prior_messages = chat_history.get_session_messages(db, session.id)
     llm_messages = [{"role": m.role, "content": m.content} for m in prior_messages]
     if request.message:
-        chat_history.append_message(db, session.id, "user", request.message)
         llm_messages.append({"role": "user", "content": request.message})
 
-    try:
-        content = await chat(INTERVIEW_SYSTEM_PROMPT, llm_messages)
-    except Exception as e:
-        raise LLMCallError(str(e))
+    async def generate():
+        full_text = ""
+        try:
+            async for token in chat_stream(groq_client, INTERVIEW_SYSTEM_PROMPT, llm_messages):
+                full_text += token
+                yield token
+        except Exception as e:
+            yield ERROR_SENTINEL + str(e)
+            return
 
-    chat_history.append_message(db, session.id, "assistant", content)
+        await asyncio.to_thread(chat_history.append_exchange, session.id, request.message, full_text)
 
-    return InterviewResponse(response=content, session_id=session.id)
+    return StreamingResponse(
+        generate(),
+        media_type="text/plain",
+        headers={"X-Session-Id": str(session.id)},
+    )
