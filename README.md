@@ -96,12 +96,14 @@ graph TD
 *   [x] **Requirements Cleanup**: `backend/requirements.txt` pinned to exact known-working versions.
 *   [x] **Backend Restructure**: `backend/main.py` split into `backend/app/` (`config`, `services/rag`, `services/llm`, `routers/learning`, `routers/copilot`, `main`); RAG/Groq logic previously duplicated across routes is now shared.
 *   [x] **Minimal Test Coverage**: `pytest` route tests (`backend/tests/`) with the Groq client mocked, plus `ruff` linting (`backend/pyproject.toml`) for the backend.
-*   [x] **Docs Pass**: README and `CLAUDE.md` brought in sync with the current repo state (this update).
+*   [x] **Docs Pass**: README and `CLAUDE.md` brought in sync with the current repo state.
+*   [x] **Backend Layered Architecture**: `backend/app/` now has `schemas/`, `repositories/vector_store.py` (all Chroma access behind one `VectorStoreRepository`, embedding model/Chroma handle built once instead of per-request), `dependencies.py` (`Depends`-based providers), `exceptions.py` (typed `AppError` hierarchy + global handler replacing per-route blanket `except Exception`), and `logging.py` (per-request structured logging). No external behavior change — same 4 endpoints, same responses.
 
 ## 🔮 Planned Next
 
 Foundation/hygiene work remaining (see `PLAN.md`):
 *   [ ] **Frontend Smoke Tests**: no test runner is configured for `frontend/` yet. Recommended: `vitest` + `@testing-library/react` with 1-2 smoke tests (e.g. `Sidebar` renders, route navigation works).
+*   [ ] **API Integration Test Coverage**: expand `backend/tests/` beyond today's 3 smoke tests to cover all 4 endpoints' error paths (bad uploads, missing `GROQ_API_KEY`, malformed requests) against the new layered structure — planned in `PLAN.md`, not yet implemented.
 
 Larger features (planned for after the foundation work above lands):
 *   [ ] **Multi-Document Retrieval & Source Citations**: Query across selected PDFs, with inline page/chunk references in responses.
