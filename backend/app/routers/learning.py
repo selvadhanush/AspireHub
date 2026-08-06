@@ -3,13 +3,14 @@ import io
 import json
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from groq import AsyncGroq
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
+from app import config
 from app.dependencies import (
     get_current_user,
     get_db,
@@ -18,8 +19,9 @@ from app.dependencies import (
     get_vector_store_repo,
     require_groq_api_key,
 )
-from app.exceptions import DocumentProcessingError
+from app.exceptions import DocumentProcessingError, PayloadTooLargeError
 from app.models.user import User
+from app.rate_limit import limiter
 from app.repositories import document_repo
 from app.repositories.vector_store import VectorStoreRepository
 from app.schemas.learning import AskRequest, DocumentInfo, UploadResponse
@@ -36,8 +38,10 @@ ERROR_SENTINEL = "\n\n<<<ERROR>>>"
 
 
 @router.post("/ask")
+@limiter.limit(config.RATE_LIMIT_LLM)
 async def ask_question(
-    request: AskRequest,
+    request: Request,
+    payload: AskRequest,
     repo: VectorStoreRepository = Depends(get_vector_store_repo),
     groq_client: AsyncGroq = Depends(get_groq_client),
     cache: RetrievalCache = Depends(get_retrieval_cache),
@@ -48,16 +52,16 @@ async def ask_question(
     # Each requested document_id must actually belong to the caller -- Chroma's
     # own `where` filter has no per-user concept, so this is the isolation
     # boundary (raises NotFoundError, i.e. 404, on any mismatch).
-    if request.document_ids:
-        for document_id in request.document_ids:
+    if payload.document_ids:
+        for document_id in payload.document_ids:
             document_repo.get_owned(db, current_user.id, document_id)
 
-    cached = cache.get(request.prompt, request.document_ids)
+    cached = cache.get(payload.prompt, payload.document_ids)
     if cached is not None:
         context, sources = cached
     else:
-        context, sources = repo.retrieve_context(request.prompt, k=3, document_ids=request.document_ids)
-        cache.set(request.prompt, request.document_ids, (context, sources))
+        context, sources = repo.retrieve_context(payload.prompt, k=3, document_ids=payload.document_ids)
+        cache.set(payload.prompt, payload.document_ids, (context, sources))
 
     if context:
         system_prompt = (
@@ -70,12 +74,12 @@ async def ask_question(
 
     # Created/reused before streaming starts (using the request-scoped `db`)
     # so its id can go in a response header, sent before the body streams.
-    session = chat_history.get_or_create_session(db, current_user.id, "learning", request.session_id)
+    session = chat_history.get_or_create_session(db, current_user.id, "learning", payload.session_id)
 
     async def generate():
         full_text = ""
         try:
-            async for token in chat_stream(groq_client, system_prompt, [{"role": "user", "content": request.prompt}]):
+            async for token in chat_stream(groq_client, system_prompt, [{"role": "user", "content": payload.prompt}]):
                 full_text += token
                 yield token
         except Exception as e:
@@ -89,7 +93,7 @@ async def ask_question(
         # append_exchange opens its own DB session -- the request-scoped
         # `db` above is torn down by the time this generator runs, since
         # StreamingResponse's body is sent after the endpoint returns.
-        await asyncio.to_thread(chat_history.append_exchange, session.id, request.prompt, full_text, sources)
+        await asyncio.to_thread(chat_history.append_exchange, session.id, payload.prompt, full_text, sources)
 
     return StreamingResponse(
         generate(),
@@ -108,7 +112,9 @@ async def list_documents(
 
 
 @router.post("/upload", response_model=UploadResponse)
+@limiter.limit(config.RATE_LIMIT_UPLOAD)
 async def upload_pdf(
+    request: Request,
     file: UploadFile = File(...),
     repo: VectorStoreRepository = Depends(get_vector_store_repo),
     current_user: User = Depends(get_current_user),
@@ -117,8 +123,35 @@ async def upload_pdf(
     if not file.filename.endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are allowed.")
 
+    max_bytes = config.MAX_UPLOAD_MB * 1024 * 1024
+
+    # Reject oversized uploads without paying for a full read first: trust
+    # a client-declared Content-Length when present, and otherwise (or as a
+    # backstop against a lying header) read in bounded chunks and bail out
+    # the moment the running total crosses the cap instead of buffering the
+    # whole body via a single unbounded file.read().
+    declared_length = request.headers.get("content-length")
+    if declared_length is not None:
+        try:
+            if int(declared_length) > max_bytes:
+                raise PayloadTooLargeError(f"PDF exceeds the {config.MAX_UPLOAD_MB}MB upload limit.")
+        except ValueError:
+            pass  # malformed header -- fall through to the chunked read guard below
+
     try:
-        content = await file.read()
+        read_chunk_size = 1024 * 1024
+        byte_chunks: list[bytes] = []
+        total = 0
+        while True:
+            byte_chunk = await file.read(read_chunk_size)
+            if not byte_chunk:
+                break
+            total += len(byte_chunk)
+            if total > max_bytes:
+                raise PayloadTooLargeError(f"PDF exceeds the {config.MAX_UPLOAD_MB}MB upload limit.")
+            byte_chunks.append(byte_chunk)
+        content = b"".join(byte_chunks)
+
         pdf = PdfReader(io.BytesIO(content))
         document_id = str(uuid.uuid4())
 
@@ -156,7 +189,7 @@ async def upload_pdf(
             filename=file.filename,
             chunks_created=len(chunks),
         )
-    except HTTPException:
+    except (HTTPException, PayloadTooLargeError):
         raise
     except Exception as e:
         raise DocumentProcessingError(f"Failed to process PDF: {str(e)}")

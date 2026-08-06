@@ -9,12 +9,20 @@ const STORAGE_KEY = 'aspirehub_token';
  * to avoid every fetch() repeating the same auth-header boilerplate now that
  * every route requires it.
  */
-export function apiFetch(path, options = {}) {
+export async function apiFetch(path, options = {}) {
   const token = localStorage.getItem(STORAGE_KEY);
   const headers = { ...(options.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  return fetch(`${API_BASE}${path}`, { ...options, headers });
+  const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+
+  if (response.status === 401 && path !== '/auth/login') {
+    localStorage.removeItem(STORAGE_KEY);
+    window.dispatchEvent(new CustomEvent('auth:unauthorized'));
+  }
+
+  return response;
 }
 
 export { API_BASE };
+

@@ -81,6 +81,12 @@ class NotFoundError(AppError):
     status_code = 404
 
 
+class PayloadTooLargeError(AppError):
+    """Raised on /upload when the file exceeds MAX_UPLOAD_MB."""
+
+    status_code = 413
+
+
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 

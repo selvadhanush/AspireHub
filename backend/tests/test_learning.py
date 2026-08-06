@@ -1,4 +1,5 @@
 import json
+import uuid
 from unittest.mock import patch
 
 from app.repositories import document_repo
@@ -148,19 +149,26 @@ def test_ask_returns_sources_from_retrieved_chunks(client, mock_vector_repo, db_
 
 
 def test_ask_passes_document_ids_through_to_retrieval(client, mock_vector_repo, db_session, override_current_user, override_groq_ok):
-    document_repo.create(db_session, document_id="doc-1", user_id=override_current_user.id, filename="a.pdf")
-    document_repo.create(db_session, document_id="doc-2", user_id=override_current_user.id, filename="b.pdf")
+    doc1, doc2 = str(uuid.uuid4()), str(uuid.uuid4())
+    document_repo.create(db_session, document_id=doc1, user_id=override_current_user.id, filename="a.pdf")
+    document_repo.create(db_session, document_id=doc2, user_id=override_current_user.id, filename="b.pdf")
 
     with patch("app.routers.learning.chat_stream", fake_chat_stream("answer")):
-        client.post("/ask", json={"prompt": "summarize", "document_ids": ["doc-1", "doc-2"]})
+        client.post("/ask", json={"prompt": "summarize", "document_ids": [doc1, doc2]})
 
-    mock_vector_repo.retrieve_context.assert_called_once_with("summarize", k=3, document_ids=["doc-1", "doc-2"])
+    mock_vector_repo.retrieve_context.assert_called_once_with("summarize", k=3, document_ids=[doc1, doc2])
 
 
 def test_ask_with_document_id_not_owned_returns_404(client, mock_vector_repo, db_session, override_current_user, override_groq_ok):
-    response = client.post("/ask", json={"prompt": "summarize", "document_ids": ["someone-elses-doc"]})
+    response = client.post("/ask", json={"prompt": "summarize", "document_ids": [str(uuid.uuid4())]})
 
     assert response.status_code == 404
+
+
+def test_ask_with_malformed_document_id_returns_422(client, mock_vector_repo, db_session, override_current_user, override_groq_ok):
+    response = client.post("/ask", json={"prompt": "summarize", "document_ids": ["not-a-uuid"]})
+
+    assert response.status_code == 422
 
 
 def test_ask_persists_session_and_messages(client, mock_vector_repo, db_session, override_current_user, override_groq_ok):

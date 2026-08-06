@@ -31,13 +31,19 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    // Same pattern as DocumentsContext's fetch-on-mount: fetchMe eventually
-    // calls setUser/setToken, which the linter can't distinguish from an
-    // unconditional synchronous setState here.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (token) fetchMe(token);
-    // Only re-run when the token identity changes (login/logout), not on
-    // every fetchMe re-creation.
+
+    const handleUnauthorized = () => {
+      setUser(null);
+      setToken(null);
+      localStorage.removeItem(STORAGE_KEY);
+    };
+
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+    return () => {
+      window.removeEventListener('auth:unauthorized', handleUnauthorized);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
