@@ -9,9 +9,13 @@ class RegisterRequest(BaseModel):
 
     @field_validator("password")
     @classmethod
-    def min_length(cls, value: str) -> str:
+    def password_complexity(cls, value: str) -> str:
         if len(value) < 8:
             raise ValueError("password must be at least 8 characters long")
+        if not any(c.isdigit() for c in value):
+            raise ValueError("password must contain at least one digit")
+        if not any(c.isalpha() for c in value):
+            raise ValueError("password must contain at least one letter")
         return value
 
 
@@ -21,6 +25,16 @@ class LoginRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class RefreshResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
 
