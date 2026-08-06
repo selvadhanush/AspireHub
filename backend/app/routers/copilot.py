@@ -1,11 +1,12 @@
 import asyncio
 import json
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from groq import AsyncGroq
 from sqlalchemy.orm import Session
 
+from app import config
 from app.dependencies import (
     get_current_user,
     get_db,
@@ -15,6 +16,7 @@ from app.dependencies import (
     require_groq_api_key,
 )
 from app.models.user import User
+from app.rate_limit import limiter
 from app.repositories import document_repo
 from app.repositories.vector_store import VectorStoreRepository
 from app.schemas.copilot import DesignRequest, InterviewRequest
@@ -39,8 +41,10 @@ INTERVIEW_SYSTEM_PROMPT = (
 
 
 @router.post("/design")
+@limiter.limit(config.RATE_LIMIT_LLM)
 async def generate_system_design(
-    request: DesignRequest,
+    request: Request,
+    payload: DesignRequest,
     repo: VectorStoreRepository = Depends(get_vector_store_repo),
     groq_client: AsyncGroq = Depends(get_groq_client),
     cache: RetrievalCache = Depends(get_retrieval_cache),
@@ -48,16 +52,16 @@ async def generate_system_design(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if request.document_ids:
-        for document_id in request.document_ids:
+    if payload.document_ids:
+        for document_id in payload.document_ids:
             document_repo.get_owned(db, current_user.id, document_id)
 
-    cached = cache.get(request.prompt, request.document_ids)
+    cached = cache.get(payload.prompt, payload.document_ids)
     if cached is not None:
         context, sources = cached
     else:
-        context, sources = repo.retrieve_context(request.prompt, k=3, document_ids=request.document_ids)
-        cache.set(request.prompt, request.document_ids, (context, sources))
+        context, sources = repo.retrieve_context(payload.prompt, k=3, document_ids=payload.document_ids)
+        cache.set(payload.prompt, payload.document_ids, (context, sources))
 
     system_prompt = (
         "You are an expert system design architect. Your task is to generate a comprehensive system design based on the user's request. "
@@ -79,12 +83,12 @@ async def generate_system_design(
     if context:
         system_prompt += f"Use the following provided context to inform your design if relevant:\n\nContext:\n{context}"
 
-    session = chat_history.get_or_create_session(db, current_user.id, "copilot_design", request.session_id)
+    session = chat_history.get_or_create_session(db, current_user.id, "copilot_design", payload.session_id)
 
     async def generate():
         full_text = ""
         try:
-            async for token in chat_stream(groq_client, system_prompt, [{"role": "user", "content": request.prompt}]):
+            async for token in chat_stream(groq_client, system_prompt, [{"role": "user", "content": payload.prompt}]):
                 full_text += token
                 yield token
         except Exception as e:
@@ -92,7 +96,7 @@ async def generate_system_design(
             return
 
         yield SOURCES_SENTINEL + json.dumps(sources)
-        await asyncio.to_thread(chat_history.append_exchange, session.id, request.prompt, full_text, sources)
+        await asyncio.to_thread(chat_history.append_exchange, session.id, payload.prompt, full_text, sources)
 
     return StreamingResponse(
         generate(),
@@ -102,19 +106,27 @@ async def generate_system_design(
 
 
 @router.post("/interview")
+@limiter.limit(config.RATE_LIMIT_LLM)
 async def system_design_interview(
-    request: InterviewRequest,
+    request: Request,
+    payload: InterviewRequest,
     groq_client: AsyncGroq = Depends(get_groq_client),
     _: str = Depends(require_groq_api_key),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    session = chat_history.get_or_create_session(db, current_user.id, "interview", request.session_id)
+    session = chat_history.get_or_create_session(db, current_user.id, "interview", payload.session_id)
 
-    prior_messages = chat_history.get_session_messages(db, session.id)
+    # The DB keeps the full transcript regardless; only the LLM's context
+    # window is capped, to the most recent MAX_INTERVIEW_HISTORY messages.
+    # Guarded explicitly because a bare `[-0:]` slice (MAX_INTERVIEW_HISTORY=0,
+    # meaning "no prior context") is a Python no-op that returns everything.
+    history_limit = config.MAX_INTERVIEW_HISTORY
+    all_prior_messages = chat_history.get_session_messages(db, session.id)
+    prior_messages = all_prior_messages[-history_limit:] if history_limit > 0 else []
     llm_messages = [{"role": m.role, "content": m.content} for m in prior_messages]
-    if request.message:
-        llm_messages.append({"role": "user", "content": request.message})
+    if payload.message:
+        llm_messages.append({"role": "user", "content": payload.message})
 
     async def generate():
         full_text = ""
@@ -126,7 +138,7 @@ async def system_design_interview(
             yield ERROR_SENTINEL + str(e)
             return
 
-        await asyncio.to_thread(chat_history.append_exchange, session.id, request.message, full_text)
+        await asyncio.to_thread(chat_history.append_exchange, session.id, payload.message, full_text)
 
     return StreamingResponse(
         generate(),

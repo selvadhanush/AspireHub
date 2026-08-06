@@ -1,4 +1,6 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+
+from app.schemas.learning import _validate_document_ids
 
 
 class DesignRequest(BaseModel):
@@ -7,6 +9,11 @@ class DesignRequest(BaseModel):
     # See AskRequest -- the response is a streamed plain-text body, session
     # id via the X-Session-Id header, not a JSON envelope.
     session_id: int | None = None
+
+    @field_validator("document_ids")
+    @classmethod
+    def document_ids_are_uuids(cls, value):
+        return _validate_document_ids(value)
 
 
 class Message(BaseModel):

@@ -1,4 +1,5 @@
 import json
+import uuid
 from unittest.mock import patch
 
 from app.repositories import document_repo
@@ -50,22 +51,31 @@ def test_design_returns_sources_from_retrieved_chunks(client, mock_vector_repo, 
 
 
 def test_design_passes_document_ids_through_to_retrieval(client, mock_vector_repo, db_session, override_current_user, override_groq_ok):
-    document_repo.create(db_session, document_id="doc-1", user_id=override_current_user.id, filename="a.pdf")
+    doc_id = str(uuid.uuid4())
+    document_repo.create(db_session, document_id=doc_id, user_id=override_current_user.id, filename="a.pdf")
 
     with patch("app.routers.copilot.chat_stream", fake_chat_stream("design doc")):
-        client.post("/copilot/design", json={"prompt": "Design a URL shortener", "document_ids": ["doc-1"]})
+        client.post("/copilot/design", json={"prompt": "Design a URL shortener", "document_ids": [doc_id]})
 
     mock_vector_repo.retrieve_context.assert_called_once_with(
-        "Design a URL shortener", k=3, document_ids=["doc-1"]
+        "Design a URL shortener", k=3, document_ids=[doc_id]
     )
 
 
 def test_design_document_id_not_owned_returns_404(client, mock_vector_repo, db_session, override_current_user, override_groq_ok):
     response = client.post(
-        "/copilot/design", json={"prompt": "Design a URL shortener", "document_ids": ["not-mine"]}
+        "/copilot/design", json={"prompt": "Design a URL shortener", "document_ids": [str(uuid.uuid4())]}
     )
 
     assert response.status_code == 404
+
+
+def test_design_with_malformed_document_id_returns_422(client, mock_vector_repo, db_session, override_current_user, override_groq_ok):
+    response = client.post(
+        "/copilot/design", json={"prompt": "Design a URL shortener", "document_ids": ["not-a-uuid"]}
+    )
+
+    assert response.status_code == 422
 
 
 def test_design_context_empty_still_200(client, mock_vector_repo, db_session, override_current_user, override_groq_ok):

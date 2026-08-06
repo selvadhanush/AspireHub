@@ -11,6 +11,7 @@ import app.services.chat_history as chat_history_module
 from app.db import Base
 from app.dependencies import get_current_user, get_db, get_retrieval_cache, get_vector_store_repo, require_groq_api_key
 from app.main import app
+from app.rate_limit import limiter
 from app.repositories import user_repo
 from app.repositories.vector_store import VectorStoreRepository
 from app.services.auth import create_access_token
@@ -130,6 +131,16 @@ def override_groq_missing():
 def _clear_overrides_after_test():
     yield
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    # The Limiter's in-memory storage persists across tests (same module-
+    # level `limiter`, same TestClient-assigned remote address every call),
+    # so without a reset, tests would start hitting real 429s once enough
+    # of them have run against a shared rate-limited route.
+    limiter.reset()
+    yield
 
 
 @pytest.fixture(autouse=True)
