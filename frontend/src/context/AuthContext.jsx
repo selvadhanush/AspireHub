@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useCallback, useEffect } from 'rea
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
 const STORAGE_KEY = 'aspirehub_token';
+const REFRESH_STORAGE_KEY = 'aspirehub_refresh_token';
 
 const AuthContext = createContext(null);
 
@@ -27,6 +28,7 @@ export function AuthProvider({ children }) {
       setUser(null);
       setToken(null);
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(REFRESH_STORAGE_KEY);
     }
   }, []);
 
@@ -34,22 +36,34 @@ export function AuthProvider({ children }) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (token) fetchMe(token);
 
+    // Fired by apiFetch (api/client.js) once a 401 survives its own
+    // refresh-token retry -- at that point the session is genuinely over.
     const handleUnauthorized = () => {
       setUser(null);
       setToken(null);
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(REFRESH_STORAGE_KEY);
     };
 
     window.addEventListener('auth:unauthorized', handleUnauthorized);
+
+    // Fired by apiFetch after a successful silent refresh, so this
+    // component's `token` state (and therefore `user`) stays in sync with
+    // the new access token apiFetch already wrote to localStorage.
+    const handleRefreshed = (event) => setToken(event.detail);
+    window.addEventListener('auth:token-refreshed', handleRefreshed);
+
     return () => {
       window.removeEventListener('auth:unauthorized', handleUnauthorized);
+      window.removeEventListener('auth:token-refreshed', handleRefreshed);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  const applyToken = useCallback((newToken) => {
-    localStorage.setItem(STORAGE_KEY, newToken);
-    setToken(newToken);
+  const applyTokens = useCallback((accessToken, refreshToken) => {
+    localStorage.setItem(STORAGE_KEY, accessToken);
+    localStorage.setItem(REFRESH_STORAGE_KEY, refreshToken);
+    setToken(accessToken);
     // fetchMe fires from the token-change effect above; loading (derived
     // from token && !user) covers the gap until it resolves.
   }, []);
@@ -63,9 +77,9 @@ export function AuthProvider({ children }) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Login failed');
-      applyToken(data.access_token);
+      applyTokens(data.access_token, data.refresh_token);
     },
-    [applyToken]
+    [applyTokens]
   );
 
   const register = useCallback(
@@ -77,13 +91,14 @@ export function AuthProvider({ children }) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Registration failed');
-      applyToken(data.access_token);
+      applyTokens(data.access_token, data.refresh_token);
     },
-    [applyToken]
+    [applyTokens]
   );
 
   const logout = useCallback(() => {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(REFRESH_STORAGE_KEY);
     setToken(null);
     setUser(null);
   }, []);

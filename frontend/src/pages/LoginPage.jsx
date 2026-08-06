@@ -26,16 +26,16 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="page-container" style={{ maxWidth: '420px', margin: '4rem auto' }}>
-      <header style={{ marginBottom: '2rem', textAlign: 'center' }}>
-        <h2 style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>Welcome back</h2>
-        <p style={{ color: 'var(--text-muted)' }}>Log in to AspireHub.</p>
+    <div className="auth-page">
+      <div className="auth-page__mark">AH</div>
+      <header className="auth-page__header">
+        <h2>Welcome back</h2>
+        <p>Log in to AspireHub.</p>
       </header>
 
-      <form onSubmit={handleSubmit} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <form onSubmit={handleSubmit} className="auth-card">
         <input
           className="input-box"
-          style={{ paddingRight: '1.5rem' }}
           type="email"
           placeholder="Email"
           value={email}
@@ -44,26 +44,20 @@ export default function LoginPage() {
         />
         <input
           className="input-box"
-          style={{ paddingRight: '1.5rem' }}
           type="password"
           placeholder="Password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
         />
-        {error && <div style={{ color: '#f87171', fontSize: '0.9rem' }}>{error}</div>}
-        <button
-          type="submit"
-          className="send-btn"
-          style={{ position: 'static', width: '100%', height: '44px' }}
-          disabled={loading}
-        >
-          {loading ? <Loader2 size={18} className="animate-spin" /> : <LogIn size={18} />}
-          <span style={{ marginLeft: '0.5rem' }}>Log in</span>
+        {error && <div className="auth-card__error">{error}</div>}
+        <button type="submit" className="auth-card__submit" disabled={loading}>
+          {loading ? <Loader2 size={18} className="spin" /> : <LogIn size={18} />}
+          <span>Log in</span>
         </button>
       </form>
 
-      <p style={{ textAlign: 'center', marginTop: '1.5rem', color: 'var(--text-muted)' }}>
+      <p className="auth-page__switch">
         No account yet? <Link to="/register">Register</Link>
       </p>
     </div>
