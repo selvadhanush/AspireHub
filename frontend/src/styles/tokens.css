@@ -1,0 +1,35 @@
+/* Design tokens — "Engineering Workbench": a copper/verdigris duotone on a
+   warm dark substrate, drafting-sheet type scale. See CLAUDE.md's frontend
+   redesign plan for the rationale behind these choices. */
+:root {
+  --substrate: #0d1512;
+  --panel: #131f1a;
+  --panel-raised: #1a2b24;
+  --hairline: #2c3f37;
+
+  --copper: #e08148;
+  --copper-dim: rgba(224, 129, 72, 0.15);
+  --verdigris: #5fbfa8;
+  --verdigris-dim: rgba(95, 191, 168, 0.15);
+
+  --text: #eef2ee;
+  --text-dim: #8fa39c;
+  --danger: #f2967e;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --sidebar-width: 240px;
+
+  --font-display: 'IBM Plex Sans Condensed', sans-serif;
+  --font-body: 'IBM Plex Sans', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}

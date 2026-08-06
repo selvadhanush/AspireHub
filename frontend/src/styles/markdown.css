@@ -1,0 +1,128 @@
+.copilot-prompt {
+  background: var(--panel);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+}
+
+.copilot-loading {
+  text-align: center;
+  padding: var(--space-6);
+  color: var(--text-dim);
+}
+
+.copilot-loading__title {
+  font-weight: 500;
+  color: var(--text);
+  margin-top: var(--space-3);
+}
+
+.copilot-loading__subtitle {
+  font-size: 0.9rem;
+  margin-top: var(--space-2);
+}
+
+.design-output {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  background: var(--panel);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+}
+
+.design-output p {
+  line-height: 1.7;
+  color: var(--text-dim);
+  margin-bottom: var(--space-3);
+}
+
+.design-output strong {
+  color: var(--copper);
+  font-weight: 600;
+}
+
+.design-output li {
+  margin-bottom: var(--space-2);
+  color: var(--text-dim);
+}
+
+.design-output code {
+  background: var(--panel-raised);
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  color: var(--verdigris);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+}
+
+.design-output pre {
+  background: var(--substrate);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  overflow-x: auto;
+  margin: var(--space-4) 0;
+}
+
+.design-output pre code {
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+.design-section {
+  background: var(--panel-raised);
+  border-left: 3px solid var(--copper);
+  padding: var(--space-4);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  margin: var(--space-5) 0 var(--space-2) 0;
+}
+
+.design-section h3 {
+  margin: 0;
+  color: var(--copper);
+  font-size: 1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.design-output__sources {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.mermaid-wrapper {
+  background: var(--substrate);
+  margin: var(--space-4) 0;
+  padding: var(--space-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 220px;
+  overflow-x: auto;
+}
+
+.mermaid {
+  width: 100% !important;
+  display: flex;
+  justify-content: center;
+}
+
+.mermaid svg {
+  max-width: 100% !important;
+  height: auto !important;
+}
+
+@media (max-width: 640px) {
+  .design-output {
+    padding: var(--space-4);
+  }
+}
